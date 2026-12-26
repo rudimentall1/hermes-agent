@@ -536,6 +536,29 @@ def _adopt_provider_context_limit(st: _Recovery, error_msg: str, old_ctx: int) -
     return None
 
 
+def _restart_on_context_overflow_fallback(st: _Recovery, _retry: TurnRetryState) -> bool:
+    """Move to the next configured model when this route cannot fit the conversation.
+
+    A context overflow is a route failure, not proof that the conversation is unusable:
+    the next model may have a larger context window. Rebuild the request on the new route
+    so its context metadata and system prompt are recalculated before sending.
+    """
+    agent = st.agent
+    if not agent._try_activate_fallback(FailoverReason.context_overflow):
+        return False
+    from agent.conversation_loop import _arm_fallback_restart
+
+    st.active_system_prompt = _arm_fallback_restart(
+        agent, st.api_messages, st.active_system_prompt, _retry,
+    )
+    st.compression_attempts = 0
+    st.provider_overflow_recovery_pending = False
+    logger.warning(
+        "%sContext overflow after compression; switched to fallback %s via %s",
+        agent.log_prefix, agent.model, agent.provider,
+    )
+    return True
+
 def _recover_context_length(st: _Recovery, _retry: TurnRetryState, error_msg: str) -> OverflowVerdict:
     """Context-length error. Two shapes: "prompt too long" = INPUT overflows the window
     (shrink context_length + compress); "max_tokens too large" = input fits but
@@ -602,6 +625,11 @@ def _recover_context_length(st: _Recovery, _retry: TurnRetryState, error_msg: st
             reason=FailoverReason.server_error.value, retryable=True,
         )
 
+    # The current route has already spent its compression budget. Try the next configured
+    # model before turning a route-specific context limit into a terminal session failure.
+    if st.compression_attempts >= st.max_compression_attempts and _restart_on_context_overflow_fallback(st, _retry):
+        return st.done("break")
+
     exhausted = st.count_attempt("context_overflow", compression_exhausted=True)
     if exhausted is not None:
         return exhausted
@@ -625,7 +653,12 @@ def _recover_context_length(st: _Recovery, _retry: TurnRetryState, error_msg: st
         st.provider_overflow_recovery_pending = True
         return st.done("break")
 
-    # Can't compress further and already at minimum tier.
+    # This model cannot fit the retained history. Try the next configured model;
+    # its context window may be larger, and the outer loop rebuilds the request.
+    if _restart_on_context_overflow_fallback(st, _retry):
+        return st.done("break")
+
+    # No remaining model can fit the retained history.
     return st.fail_turn(
         site_copy("context_overflow", model=agent.model),
         notices=(
