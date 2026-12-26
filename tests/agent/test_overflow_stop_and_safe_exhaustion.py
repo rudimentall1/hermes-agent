@@ -376,3 +376,23 @@ def test_context_overflow_tries_next_fallback_before_failing(attempts):
     assert retry.restart_with_rebuilt_messages is True
     assert st.compression_attempts == 0
     st.agent._try_activate_fallback.assert_called_once_with(FailoverReason.context_overflow)
+
+
+def test_context_overflow_after_all_fallbacks_marks_session_exhausted():
+    """When every configured route fails, the gateway must rotate the oversized chat session."""
+    from agent.error_classifier import FailoverReason
+    from agent.turn_overflow import _recover_context_length
+    from agent.turn_retry_state import TurnRetryState
+
+    st = _recovery(attempts=3)
+    st.agent._try_activate_fallback = MagicMock(return_value=False)
+    retry = TurnRetryState()
+
+    with patch.object(st.agent, "_persist_session"):
+        verdict = _recover_context_length(st, retry, "prompt is too long: 150000 tokens")
+
+    assert verdict.action == "return"
+    assert verdict.result is not None
+    assert verdict.result["failed"] is True
+    assert verdict.result["compression_exhausted"] is True
+    st.agent._try_activate_fallback.assert_called_once_with(FailoverReason.context_overflow)
