@@ -559,6 +559,7 @@ def _restart_on_context_overflow_fallback(st: _Recovery, _retry: TurnRetryState)
     )
     return True
 
+
 def _recover_context_length(st: _Recovery, _retry: TurnRetryState, error_msg: str) -> OverflowVerdict:
     """Context-length error. Two shapes: "prompt too long" = INPUT overflows the window
     (shrink context_length + compress); "max_tokens too large" = input fits but
