@@ -559,6 +559,7 @@ def _restart_on_context_overflow_fallback(st: _Recovery, _retry: TurnRetryState)
     )
     return True
 
+
 def _recover_context_length(st: _Recovery, _retry: TurnRetryState, error_msg: str) -> OverflowVerdict:
     """Context-length error. Two shapes: "prompt too long" = INPUT overflows the window
     (shrink context_length + compress); "max_tokens too large" = input fits but
@@ -659,7 +660,8 @@ def _recover_context_length(st: _Recovery, _retry: TurnRetryState, error_msg: st
         return st.done("break")
 
     # No remaining model can fit the retained history.
-    return st.fail_turn(        site_copy("context_overflow", model=agent.model),
+    return st.fail_turn(
+        site_copy("context_overflow", model=agent.model),
         notices=(
             f"❌ The conversation is too long for the model ({new_tokens:,} tokens) and cannot be shrunk further.",
             _RETRY_HINT,
