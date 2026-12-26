@@ -356,3 +356,23 @@ def test_stop_during_a_413_request_shrink_ends_interrupted_without_another_reque
     assert verdict.action == "return" and verdict.result is not None
     assert verdict.result["interrupted"] is True
     assert "compression_exhausted" not in verdict.result
+
+
+@pytest.mark.parametrize("attempts", [0, 3], ids=["no-progress", "attempt-budget-spent"])
+def test_context_overflow_tries_next_fallback_before_failing(attempts):
+    """An exhausted context window is route-specific; the next configured model gets a chance."""
+    from agent.error_classifier import FailoverReason
+    from agent.turn_overflow import _recover_context_length
+    from agent.turn_retry_state import TurnRetryState
+
+    st = _recovery(attempts=attempts)
+    st.agent._try_activate_fallback = MagicMock(return_value=True)
+    retry = TurnRetryState()
+    with patch.object(st.agent, "_persist_session"):
+        verdict = _recover_context_length(st, retry, "prompt is too long: 150000 tokens")
+
+    assert verdict.action == "break"
+    assert verdict.result is None
+    assert retry.restart_with_rebuilt_messages is True
+    assert st.compression_attempts == 0
+    st.agent._try_activate_fallback.assert_called_once_with(FailoverReason.context_overflow)
